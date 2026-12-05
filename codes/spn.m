@@ -1,177 +1,136 @@
-%% radius
-function [radius_s,sst_sp,sst_spn_full,x_full,y_full]=spn(tracks,lon_used,lat_used,data_anom,norm_flag)
+function [radius_s,sst_sp,sst_spn_full,x_full,y_full]=spn(tracks,lon_used,lat_used,data_anom,norm_flag,radius_factor,res,extrap_method)
+% Spatial and temporal normalization of tracked events.
+% spn(tracks,lon_used,lat_used,data_anom,norm_flag) uses R, 100, 'linear'.
+% Optional inputs: radius_factor is a multiple of the lifetime radius R;
+% res is the number of radial and angular samples; extrap_method is
+% 'linear' or 'none'. Pass [] to use the default for an individual input.
+% As in the original function, data_anom starts on the earliest track day
+% and contains one field ordered as longitude x latitude x day.
+% norm_flag==0 sets values outside the daily footprint boundary to zero.
+% Otherwise the environmental field is retained. Input NaNs are preserved
+% as missing samples; there is no separate land mask or source-grid buffer.
+%
+% radius_s is the unscaled lifetime radius (km). sst_sp{i} contains daily
+% maps and sst_spn_full(:,:,1:5,i) contains onset, 1/4, 1/2, 3/4 and end.
+% x_full,y_full are unit-disk coordinates: its rim is radius_factor*R km.
 
-tracks_new=squeeze(struct2cell(tracks));
+if nargin<6 || isempty(radius_factor)
+    radius_factor=1;
+end
+if nargin<7 || isempty(res)
+    res=100;
+end
+if nargin<8 || isempty(extrap_method)
+    extrap_method='linear';
+end
+validateattributes(radius_factor,{'numeric'},{'scalar','real','finite','positive'});
+validateattributes(res,{'numeric'},{'scalar','real','finite','integer','>=',4});
+if ~((ischar(extrap_method) && isrow(extrap_method)) || ...
+        (isstring(extrap_method) && isscalar(extrap_method)))
+    error('spn:ExtrapMethod','Use ''none'' or ''linear'' for extrap_method.');
+end
+extrap_method=lower(char(extrap_method));
+if ~ismember(extrap_method,{'none','linear'})
+    error('spn:ExtrapMethod','Use ''none'' or ''linear'' for extrap_method.');
+end
+res=double(res);
+radius_factor=double(radius_factor);
+[lat2,lon2]=meshgrid(double(lat_used),double(lon_used));
+if size(data_anom,1)~=size(lon2,1) || size(data_anom,2)~=size(lon2,2)
+    error('spn:GridSize','The first two data dimensions must match lon_used and lat_used.');
+end
+[radius_angle,radius_range]=meshgrid(linspace(0,2*pi,res),linspace(0,1,res));
+x_full=radius_range.*sin(radius_angle);
+y_full=radius_range.*cos(radius_angle);
+ntrack=numel(tracks);
+radius_s=NaN(ntrack,1);
+sst_sp=cell(ntrack,1);
+t_used=0:0.25:1;
+sst_spn_full=NaN(res,res,length(t_used),ntrack);
+if ntrack==0
+    return
+end
+tracks_new=reshape(struct2cell(tracks),[],ntrack);
+t_min=min(cellfun(@min,tracks_new(1,:)));
 
-radius_sp=cell(length(tracks),1);
-[lat2,lon2]=meshgrid(lat_used,lon_used);
-
-for i=1:length(tracks)
-    tic
-    t_here=tracks_new{1,i};
-    radius_s=cell(length(t_here),1);
+for i=1:ntrack
+    t_here=double(tracks_new{1,i}(:))-double(t_min)+1;
     xloc=tracks_new{2,i};
     yloc=tracks_new{3,i};
-    for j=1:length(t_here)
-        %         mhw_here=sst_anom(:,:,t_here(j));
-        ind_here=sub2ind([length(lon_used) length(lat_used)],xloc{j},yloc{j});
-        img_here=zeros(length(lon_used),length(lat_used));
-        img_here(ind_here)=1;
-        bw=bwconncomp(img_here,8);
-        %sst_b=NaN(100,100,bw.NumObjects);
-        radius_b=NaN(1,1);
-        for b=1:1
-            idx_here=ind_here;
-            center_here=[nanmean(lon2(idx_here)) nanmean(lat2(idx_here))];
-            dist_here=geodist(lat2(idx_here),center_here(2),lon2(idx_here),center_here(1));
-            
-            radius_b(b)=nanmax(dist_here);
-        end
-        %         sst_s(:,:,j)=nansum(sst_b.*reshape(area_b,1,1,length(area_b)),3)./nansum(area_b);
-        %center_s(j,:)=nansum(center_b.*area_b,1)./nansum(area_b);
-        %         x_s{j}=x_b;y_s{j}=y_b;
-        %area_s{j}=area_b;
-        radius_s{j}=radius_b;
+    nd=length(t_here);
+
+    %% Daily centers and maximum radius over the event lifetime
+    center_s=NaN(nd,2);
+    radius_sp=NaN(nd,1);
+    for j=1:nd
+        idx_here=sub2ind(size(lon2),xloc{j}(:),yloc{j}(:));
+        lon_here=lon2(idx_here);
+        lat_here=lat2(idx_here);
+        % Unwrap relative to the first occupied cell before taking the mean.
+        lon_here=lon_here(1)+mod(lon_here-lon_here(1)+180,360)-180;
+        center_s(j,:)=[mod(mean(lon_here),360),mean(lat_here)];
+        [lond,latd]=geodist(center_s(j,2),lat_here,center_s(j,1),lon_here);
+        radius_sp(j)=max(hypot(lond,latd));
     end
-    radius_sp{i}=radius_s;
-    toc
-end
-radius_s=NaN(length(radius_sp),1);
-for i=1:length(radius_sp)
-    radius_here=radius_sp{i};
-    radius_here=cellfun(@nanmax,radius_here);
-    radius_s(i)=nanmax(radius_here);
-end
+    radius_s(i)=max(radius_sp);
+    radius_here=radius_factor*radius_s(i);
+    x_here=radius_here*x_full;
+    y_here=radius_here*y_full;
 
-%% spn
-tracks_new=squeeze(struct2cell(tracks));
-t_used=tracks_new(1,:);
-t_min=nanmin(cellfun(@nanmin,t_used));
-t_max=nanmax(cellfun(@nanmax,t_used));
-
-% mfile=matfile(['/Volumes/new_drive/lagrangian/sun/sst_anom']);
-% data_anom=mfile.sst_anom(:,:,t_min:t_max);
-
-sst_spn_full=NaN(100,100,5,length(tracks),1);
-
-for m=1:1
-    tic
-    sst_anom=data_anom(:,:,:,m);
-    sst_sp=cell(length(tracks),1);
-    x_sp=cell(length(tracks),1);
-    y_sp=cell(length(tracks),1);
-    area_sp=cell(length(tracks),1);
-    [lat2,lon2]=meshgrid(lat_used,lon_used);
-    res=100;
-    
-    for i=1:length(tracks)
-        t_here=tracks_new{1,i}-t_min+1;
-        sst_s=NaN(res,res,length(t_here));
-        x_s=cell(length(t_here),1);
-        y_s=cell(length(t_here),1);
-        center_s=NaN(length(t_here),2);
-        area_s=cell(length(t_here),1);
-        xloc=tracks_new{2,i};
-        yloc=tracks_new{3,i};
-        for j=1:length(t_here)
-            mhw_here=sst_anom(:,:,t_here(j));
-            ind_here=sub2ind([length(lon_used) length(lat_used)],xloc{j},yloc{j});
-            img_here=zeros(length(lon_used),length(lat_used));
-            img_here(ind_here)=1;
-            %bw=bwconncomp(img_here,8);
-            sst_b=NaN(res,res,1);
-            x_b=NaN(res,res,1);
-            y_b=NaN(res,res,1);
-            %         area_b=NaN(1,1);
-            center_b=NaN(1,2);
-            for b=1:1
-                idx_here=ind_here;
-                center_here=[nanmean(lon2(idx_here)) nanmean(lat2(idx_here))];
-                center_b(b,:)=center_here;
-                %             dist_here=sqrt((lon2(idx_here)-center_here(1)).^2 ...
-                %             +(lat2(idx_here)-center_here(2)).^2);
-                %            dist_here=lldistkm(lat2(idx_here),center_here(2),lon2(idx_here),center_here(1));
-                [~,lond,latd]=geodist(center_here(2),lat2,center_here(1),lon2);
-                %             area_here=length(idx_here)*0.0625;
-                %             area_b(b)=area_here;
-                radius_here=radius_s(i);
-                radius_range=linspace(radius_here,0,res);
-                radius_range=radius_range(end:-1:1);
-                x_full=NaN(res,res);y_full=NaN(res,res);%radius -data
-                for r=1:res
-                    x_full(r,:)=radius_range(r)*sin(linspace(0,2*pi,res));
-                    y_full(r,:)=radius_range(r)*cos(linspace(0,2*pi,res));
-                end
-                [in,on]=inpolygon(lond(:),latd(:),x_full(end,:),y_full(end,:));
-                F=scatteredInterpolant(lond(in | on),latd(in | on),mhw_here(in | on),'linear','none');
-                sst_b_here=reshape(F(x_full(:),y_full(:)),res,res);
-                k=boundary(lond(idx_here),latd(idx_here),1);
+    %% Spatial normalization of each daily field
+    sst_s=NaN(res,res,nd);
+    for j=1:nd
+        mhw_here=data_anom(:,:,t_here(j),1);
+        idx_here=sub2ind(size(lon2),xloc{j}(:),yloc{j}(:));
+        if radius_here==0
+            sst_s(:,:,j)=double(mhw_here(idx_here(1)));
+            continue
+        end
+        [lond,latd]=geodist(center_s(j,2),lat2,center_s(j,1),lon2);
+        ids=find(abs(lond)<=radius_here & abs(latd)<=radius_here);
+        in=inpolygon(lond(ids),latd(ids),x_here(end,:),y_here(end,:));
+        ids=ids(in);
+        sst_b_here=NaN(res,res);
+        points=[lond(ids),latd(ids)];
+        if size(points,1)>=3 && rank(points-points(1,:))==2
+            F=scatteredInterpolant(lond(ids),latd(ids),double(mhw_here(ids)),'linear',extrap_method);
+            sst_b_here=F(x_here,y_here);
+        end
+        if norm_flag==0
+            lon2k=lond(idx_here);
+            lat2k=latd(idx_here);
+            k=1:numel(lon2k);
+            if numel(k)>=3 && rank([lon2k-lon2k(1),lat2k-lat2k(1)])==2
+                k=boundary(lon2k,lat2k,1);
                 if isempty(k)
-                    k=1:length(lond(idx_here));
+                    k=1:numel(lon2k);
                 end
-                lon2k=lond(idx_here);lat2k=latd(idx_here);
-                [in,on]=inpolygon(x_full(:),y_full(:),lon2k(k),lat2k(k));
-                if norm_flag==0
-                sst_b_here(~in & ~on)=0;
-                end
-                sst_b(:,:,b)=sst_b_here;
-                x_b(:,:,b)=x_full;
-                y_b(:,:,b)=y_full;
             end
-            sst_s(:,:,j)=sst_b;
-            center_s(j,:)=center_b;
-            x_s{j}=x_b;y_s{j}=y_b;
+            in=inpolygon(x_here,y_here,lon2k(k),lat2k(k));
+            sst_b_here(~in)=0;
         end
-        sst_sp{i}=sst_s;
-        x_sp{i}=x_s;
-        y_sp{i}=y_s;
+        sst_s(:,:,j)=sst_b_here;
     end
-    
-    t_used=0:0.25:1;
-    radius_range=linspace(1,0,res);
-    radius_range=radius_range(end:-1:1);
-    x_full=NaN(res,res);y_full=NaN(res,res);%radius -data
-    for r=1:res
-        x_full(r,:)=radius_range(r)*sin(linspace(0,2*pi,res));
-        y_full(r,:)=radius_range(r)*cos(linspace(0,2*pi,res));
-    end
-    
-    sst_spn=NaN(res,res,5,length(sst_sp));
-    ta=(0:0.25:1)';
-    for i=1:length(sst_sp)
-        tic
-        sst_here=sst_sp{i};
-        tb=(1:size(sst_here,3))./size(sst_here,3);
-        sst_b=NaN(50,50,length(ta));
-        for x=1:size(sst_here,1)
-            for y=1:size(sst_here,2)
-                ts_b=squeeze(sst_here(x,y,:));
-                ts_a=interp1(tb,ts_b,ta,'linear','extrap');
-                sst_b(x,y,:)=ts_a;
-            end
+    sst_sp{i}=sst_s;
+
+    %% Temporal normalization: onset is day 1, end is day nd
+    for k=1:length(t_used)
+        pos=1+(nd-1)*t_used(k);
+        lo=floor(pos);
+        hi=ceil(pos);
+        if lo==hi
+            sst_spn_full(:,:,k,i)=sst_s(:,:,lo);
+        else
+            w=pos-lo;
+            sst_spn_full(:,:,k,i)=(1-w)*sst_s(:,:,lo)+w*sst_s(:,:,hi);
         end
-        sst_spn(:,:,:,i)=sst_b;
-        toc
     end
-    sst_spn_full(:,:,:,:,m)=sst_spn;
-    
-    toc
 end
 end
-function [d2km,x,y]=geodist(lat1,lat2,lon1,lon2)
+
+function [x,y]=geodist(lat1,lat2,lon1,lon2)
 radius=6371;
-lat1=lat1*pi/180;
-lat2=lat2*pi/180;
-lon1=lon1*pi/180;
-lon2=lon2*pi/180;
-deltaLat=lat2-lat1;
-deltaLon=lon2-lon1;
-% a=sin((deltaLat)/2).^2 + cos(lat1).*cos(lat2) .* sin(deltaLon/2).^2;
-% c=2*atan2(sqrt(a),sqrt(1-a));
-% d1km=radius*c;    %Haversine distance
-
-x=radius.*deltaLon.*cos((lat1+lat2)/2);
-y=radius.*deltaLat;
-d2km=sqrt(x.*x + y.*y); %Pythagoran distance
-
+deltaLon=mod(lon2-lon1+180,360)-180;
+x=radius*deg2rad(deltaLon).*cosd((lat1+lat2)/2);
+y=radius*deg2rad(lat2-lat1);
 end
