@@ -72,21 +72,4 @@ Each frame shows one day. Colours show the SST anomaly inside the daily object. 
 
 Both examples use the full regional grid (80–180°E, 60–20°S), so the area curve includes extensions beyond the Tasman Sea. The 2017/18 track reaches the eastern and southern grid boundaries.
 
-## Using your own tracks
-
-For occupancy and area, use `day`, `xloc`, `yloc` and the corresponding grid. Set `date_start` to day 1 of the original time series. For the anomaly maps, `sst_anom{k}{i}` contains one value for each pair of indices on day `i` of track `k`. To extract these from a daily SST anomaly array on the same grid, use the original day index.
-
-```matlab
-sst_anom=cell(1,length(tracks));
-for k=1:length(tracks)
-    sst_anom{k}=cell(length(tracks(k).day),1);
-    for i=1:length(tracks(k).day)
-        sst_here=data_anom(:,:,tracks(k).day(i));
-        ind=sub2ind(size(sst_here),double(tracks(k).xloc{i}),double(tracks(k).yloc{i}));
-        sst_anom{k}{i}=sst_here(ind);
-    end
-end
-```
-
-The supplied anomalies use the 1982–2005 mean for each calendar day from NOAA OISST v2.1. A tracked object can include cells with weak or negative local anomalies. The static maps use 0.5 °C bins from −2 to 4 °C. The GIF colour scale saturates below −2 and above 6 °C. The example assumes an ascending, regular latitude–longitude grid, daily records and finite anomalies in the occupied cells. Edit the map ticks, event names and area limits for a different region.
 
