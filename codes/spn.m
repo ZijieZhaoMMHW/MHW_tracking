@@ -1,4 +1,4 @@
-function [radius_s,sst_sp,sst_spn_full,x_full,y_full]=spn(tracks,lon_used,lat_used,data_anom,norm_flag,radius_factor,res,extrap_method)
+function [radius_s,sst_sp,sst_spn_full,x_full,y_full]=spn(tracks,lon_used,lat_used,data_anom,norm_flag,radius_factor,res,extrap_method,buffer_km)
 % Spatial and temporal normalization of tracked events.
 % spn(tracks,lon_used,lat_used,data_anom,norm_flag) uses R, 100, 'linear'.
 % Optional inputs: radius_factor is a multiple of the lifetime radius R;
@@ -8,7 +8,9 @@ function [radius_s,sst_sp,sst_spn_full,x_full,y_full]=spn(tracks,lon_used,lat_us
 % and contains one field ordered as longitude x latitude x day.
 % norm_flag==0 sets values outside the daily footprint boundary to zero.
 % Otherwise the environmental field is retained. Input NaNs are preserved
-% as missing samples; there is no separate land mask or source-grid buffer.
+% as missing samples. There is no separate land mask.
+% buffer_km (default 0) adds source points around the disk for linear
+% interpolation. The output radius stays at radius_factor*R.
 %
 % radius_s is the unscaled lifetime radius (km). sst_sp{i} contains daily
 % maps and sst_spn_full(:,:,1:5,i) contains onset, 1/4, 1/2, 3/4 and end.
@@ -23,6 +25,10 @@ end
 if nargin<8 || isempty(extrap_method)
     extrap_method='linear';
 end
+if nargin<9 || isempty(buffer_km)
+    buffer_km=0;
+end
+validateattributes(buffer_km,{'numeric'},{'scalar','real','finite','nonnegative'});
 validateattributes(radius_factor,{'numeric'},{'scalar','real','finite','positive'});
 validateattributes(res,{'numeric'},{'scalar','real','finite','integer','>=',4});
 if ~((ischar(extrap_method) && isrow(extrap_method)) || ...
@@ -87,9 +93,13 @@ for i=1:ntrack
             continue
         end
         [lond,latd]=geodist(center_s(j,2),lat2,center_s(j,1),lon2);
-        ids=find(abs(lond)<=radius_here & abs(latd)<=radius_here);
-        in=inpolygon(lond(ids),latd(ids),x_here(end,:),y_here(end,:));
-        ids=ids(in);
+        if buffer_km>0
+            ids=find(lond.^2+latd.^2<=(radius_here+double(buffer_km))^2);
+        else
+            ids=find(abs(lond)<=radius_here & abs(latd)<=radius_here);
+            in=inpolygon(lond(ids),latd(ids),x_here(end,:),y_here(end,:));
+            ids=ids(in);
+        end
         sst_b_here=NaN(res,res);
         points=[lond(ids),latd(ids)];
         if size(points,1)>=3 && rank(points-points(1,:))==2
