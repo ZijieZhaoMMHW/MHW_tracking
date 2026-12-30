@@ -1,4 +1,7 @@
 # Heatwave Tracking and Normalizing
+
+[**ExtremeTracker**](https://github.com/ZijieZhaoMMHW/ExtremeTracker) brings the surface tracking and spatial normalization methods in this repository to both MATLAB and Julia. It also tracks subsurface marine heatwaves on regular grids and the native ECCO grid. [Explore the worked examples](https://github.com/ZijieZhaoMMHW/ExtremeTracker/wiki/Examples).
+
 This package provides methods to track and normalize heatwave (HW) objects. It enables the identification, tracking, and unification of extreme events across spatial and temporal scales.
 By mapping multiscale HW events into a unified structural framework, this method allows direct comparison of event dynamics.
 Its applications are not limited to HWs and MHWs, but can also be extended to other extremes such as precipitation and drought.
